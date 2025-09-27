@@ -1,0 +1,614 @@
+<!-- Chosen Palette: Dark Tactical (Deep dark gray/black background with high-contrast neon green and safety orange/red accents.) -->
+<!-- Application Structure Plan: The SPA is a single-screen dashboard with a fixed, three-column grid layout designed for rapid situational awareness (a critical requirement for a mission control interface). The structure is: 1) Left Navigation (Mission Modes), 2) Center Focus (Live Feed & Targeting), and 3) Right Telemetry (Dynamic Charts & Payload Status). This design prioritizes the main video feed (the primary focus in the source image) and provides immediately readable, interactive status panels for all specialized features (Thermal, Tranquilizer). -->
+<!-- Visualization & Content Choices: Summary: The primary visual element is the simulated live feed with a red targeting overlay (HTML/CSS). Quantitative data (Battery, Altitude, Speed) is presented via three Chart.js Line/Bar charts to show trends over time, which are constrained within responsive, dark containers. The Thermal Camera and Tranquilizer Status are high-contrast text/HTML blocks, where interaction (e.g., 'Arm Payload' button) dynamically updates the status text and color for clear feedback. LLM features (Target Analysis, Report Generation) use custom JS functions to call the Gemini API, with output displayed in a dedicated, scrollable text area or a modal overlay. NO SVG/Mermaid used. -->
+<!-- CONFIRMATION: NO SVG graphics used. NO Mermaid JS used. -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AATS : Mission Control</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --primary-bg: #111827; /* Dark Gray 900 */
+            --accent-green: #34d399; /* Neon Green 400 */
+            --accent-red: #ef4444; /* Safety Red 500 */
+        }
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--primary-bg);
+            color: #f3f4f6;
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+        .dashboard-panel {
+            background-color: #1f2937; /* Gray 800 */
+            border-radius: 0.5rem;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2);
+            padding: 1rem;
+        }
+        .live-feed-container {
+            position: relative;
+            width: 100%;
+            height: 80vh; /* Controlled height for the main video feed */
+            max-height: 700px;
+            background: #000;
+            overflow: hidden;
+            border: 2px solid #374151;
+            border-radius: 0.75rem;
+        }
+        .targeting-reticle {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 80%;
+            height: 80%;
+            border: 4px solid var(--accent-red);
+            pointer-events: none;
+            box-shadow: 0 0 20px rgba(239, 68, 68, 0.4);
+        }
+        /* Custom class for chart containers to enforce size constraints */
+        .chart-panel {
+            position: relative;
+            width: 100%;
+            height: 180px;
+            max-height: 200px;
+            margin: 0 auto;
+        }
+        .modal-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.85);
+            display: none;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+        }
+        .modal-content {
+            background-color: var(--primary-bg);
+            border: 1px solid #34d399;
+            padding: 2rem;
+            border-radius: 0.75rem;
+            width: 90%;
+            max-width: 800px;
+            max-height: 90%;
+            overflow-y: auto;
+        }
+        .loading-spinner {
+            border: 4px solid rgba(255, 255, 255, 0.3);
+            border-top: 4px solid var(--accent-green);
+            border-radius: 50%;
+            width: 24px;
+            height: 24px;
+            animation: spin 1s linear infinite;
+            display: inline-block;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="p-4 md:p-6 lg:p-8">
+
+    <!-- Header & Title Bar -->
+    <header class="mb-4 flex justify-between items-center text-gray-100 border-b border-gray-700 pb-2">
+        <h1 class="text-xl md:text-2xl font-bold tracking-wider text-green-400">AATS | MISSION CONTROL</h1>
+        <div class="text-xs md:text-sm font-mono flex space-x-4">
+            <span id="system-time">12:30:20 UTC</span>
+            <span id="battery-status" class="text-green-400">BATTERY: 92%</span>
+            <span id="signal-status" class="text-green-400">SIGNAL: STRONG</span>
+        </div>
+    </header>
+
+    <!-- Main Dashboard Grid -->
+    <main class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+
+        <!-- Zone 1: Left Navigation/Control Column (lg:col-span-1 for icons, lg:col-span-2 for labels) -->
+        <nav class="lg:col-span-2 dashboard-panel p-2 hidden lg:block">
+            <h2 class="text-xs font-semibold uppercase mb-3 text-gray-400 border-b border-gray-700 pb-1">Mission Modes</h2>
+            <ul class="space-y-4">
+                <li class="p-2 rounded-lg bg-green-700/30 text-green-400 cursor-pointer transition duration-200">
+                    <span class="font-bold">🌐 Live Feed</span>
+                </li>
+                <li class="p-2 rounded-lg hover:bg-gray-700 cursor-pointer transition duration-200" onclick="alert('Map View Placeholder: Toggling to Geographical Overlay.')">
+                    <span class="font-light">🗺️ Tactical Map</span>
+                </li>
+                <li class="p-2 rounded-lg hover:bg-gray-700 cursor-pointer transition duration-200" onclick="alert('Mission Logs Placeholder: Accessing flight history and deployment reports.')">
+                    <span class="font-light">💾 Data Logs</span>
+                </li>
+                <li class="p-2 rounded-lg hover:bg-gray-700 cursor-pointer transition duration-200" onclick="alert('System Diagnostics Placeholder: Running system integrity check.')">
+                    <span class="font-light">⚙️ Diagnostics</span>
+                </li>
+            </ul>
+        </nav>
+
+        <!-- Zone 2: Center Focus - Live Feed & Targeting -->
+        <section class="lg:col-span-7">
+            <h2 class="text-xs font-semibold uppercase mb-2 text-gray-400">Live Feed: Target Acquisition</h2>
+            <div class="live-feed-container shadow-2xl shadow-green-700/20">
+                <!-- Simulated Live Feed Content -->
+                <img src="https://placehold.co/1200x600/18181b/f3f4f6?text=SIMULATED+THERMAL+FEED" 
+                     onerror="this.onerror=null;this.src='https://placehold.co/1200x600/000000/F0F0F0?text=VIDEO+FEED+OFFLINE';" 
+                     alt="Simulated live video feed with targeting reticle over an environment." 
+                     class="w-full h-full object-cover opacity-80"
+                     id="live-video-feed">
+
+                <!-- Red Targeting Reticle -->
+                <div class="targeting-reticle"></div>
+
+                <!-- Live Status Overlay -->
+                <div class="absolute bottom-4 left-4 right-4 text-xs font-mono bg-black/50 p-2 rounded-md">
+                    <div class="flex justify-between">
+                        <span class="text-gray-300">Target ID: <input type="text" id="target-id-input" value="Elephant (Adult)" class="bg-transparent border-b border-gray-500 w-32 text-green-400 focus:outline-none"></span>
+                        <span class="text-gray-300">GPS Lock: <span id="gps-lock-status" class="text-green-400">ACTIVE</span></span>
+                        <span class="text-gray-300">Wind: <span id="wind-reading">5kts @ 270°</span></span>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Zone 4: Mission Control Bar (Visible below the feed on all sizes) -->
+            <div class="dashboard-panel mt-4 p-3 flex justify-between items-center space-x-2">
+                <button class="flex-1 p-3 bg-red-600/70 text-white font-bold rounded-lg shadow-lg hover:bg-red-500 transition duration-200"
+                        onclick="deployPayload()">
+                    🔥 Fire Control
+                </button>
+                <button class="flex-1 p-3 bg-gray-700 text-gray-300 font-bold rounded-lg shadow-lg hover:bg-gray-600 transition duration-200"
+                        onclick="setWaypoint()">
+                    📍 Set Waypoint
+                </button>
+                <button class="flex-1 p-3 bg-yellow-600/70 text-white font-bold rounded-lg shadow-lg hover:bg-yellow-500 transition duration-200"
+                        onclick="rtl()">
+                    🏠 Return to Home
+                </button>
+                <button id="report-button" class="flex-1 p-3 bg-purple-700/70 text-white font-bold rounded-lg shadow-lg hover:bg-purple-500 transition duration-200 disabled:opacity-50"
+                        onclick="generateMissionSummary()" disabled>
+                    ✨ Generate Report
+                </button>
+            </div>
+        </section>
+
+        <!-- Zone 3: Right Telemetry Column (Dynamic Charts & Payload Status) -->
+        <aside class="lg:col-span-3 space-y-4">
+            
+            <!-- Telemetry & Payload: Introductory Text -->
+            <div class="dashboard-panel">
+                <h2 class="text-xs font-semibold uppercase mb-2 text-gray-400">Telemetry & Payload</h2>
+                <p class="text-xs text-gray-400">
+                    This panel tracks core system metrics and, most critically, the status of the **Non-Lethal Payload**. Use the interactive elements here to check system readiness before engaging.
+                </p>
+            </div>
+            
+            <!-- Tranquilizer Payload Status -->
+            <div class="dashboard-panel">
+                <h3 class="text-sm font-bold uppercase mb-2">Payload System</h3>
+                <div id="payload-status-display" class="p-3 text-center rounded-lg bg-gray-700 text-gray-300 mb-3 text-lg font-mono">
+                    DISARMED - INERT
+                </div>
+                <div class="w-full h-3 bg-gray-600 rounded-full mb-3">
+                    <div id="rounds-indicator" class="h-3 bg-green-400 rounded-full" style="width: 100%;"></div>
+                </div>
+                <button id="arm-button" class="w-full p-2 bg-green-700 text-white font-bold rounded-lg hover:bg-green-600 transition duration-200" onclick="toggleArming()">
+                    ARM PAYLOAD
+                </button>
+            </div>
+
+            <!-- Target Analysis (LLM Feature) -->
+            <div class="dashboard-panel">
+                <h2 class="text-xs font-semibold uppercase mb-2 text-gray-400">Decision Support ✨</h2>
+                <button id="analyze-button" class="w-full p-2 mb-2 bg-blue-700 text-white font-bold rounded-lg hover:bg-blue-600 transition duration-200" onclick="analyzeTarget()">
+                    ✨ Run Target Analysis
+                </button>
+                <p class="text-xs text-gray-400 mb-1">
+                    Gemini provides protocols and risk assessment based on current data.
+                </p>
+                <div id="analysis-output" class="text-xs text-green-400 bg-gray-900 p-2 rounded max-h-40 overflow-y-auto font-mono">
+                    Awaiting analysis...
+                </div>
+            </div>
+
+            <!-- Flight Metrics Charts (Chart.js) -->
+            <div class="dashboard-panel">
+                <h3 class="text-sm font-bold uppercase mb-2">Flight Metrics</h3>
+                <!-- Battery Chart -->
+                <div class="chart-panel">
+                    <canvas id="batteryChart"></canvas>
+                </div>
+                <!-- Altitude Chart -->
+                <div class="chart-panel mt-4">
+                    <canvas id="altitudeChart"></canvas>
+                </div>
+                <!-- Speed Chart -->
+                <div class="chart-panel mt-4">
+                    <canvas id="speedChart"></canvas>
+                </div>
+            </div>
+
+            <!-- Thermal/Sensor Data (Specialization Focus) -->
+            <div class="dashboard-panel">
+                <h2 class="text-xs font-semibold uppercase mb-2 text-gray-400">Thermal/Sensor Data</h2>
+                <p class="text-xs text-gray-400 mb-3">
+                    Dedicated to the drone's specialized **Thermal Camera** and environmental readings, providing necessary intelligence for discreet night-time operation.
+                </p>
+                <div class="flex flex-col space-y-2 text-sm font-mono">
+                    <span class="text-yellow-400">⚫ Thermal Mode: ACTIVE</span>
+                    <span class="text-red-400">🌡️ Hottest Point: <span id="temp-reading">+35.2°C</span> (Target Lock)</span>
+                    <span class="text-green-400">🔇 Propeller Noise: LOW (Stealth Profile)</span>
+                    <span class="text-gray-400">☁️ Humidity: 68%</span>
+                </div>
+            </div>
+
+        </aside>
+
+    </main>
+    
+    <!-- Mission Report Modal Overlay (Hidden by default) -->
+    <div id="report-modal" class="modal-overlay" onclick="this.style.display='none'">
+        <div class="modal-content" onclick="event.stopPropagation()">
+            <h2 class="text-xl font-bold text-green-400 mb-4">Post-Mission Summary (LLM Generated)</h2>
+            <div id="report-content" class="text-sm text-gray-200 space-y-3">
+                <div class="loading-spinner"></div> Generating report...
+            </div>
+            <button class="mt-6 p-2 bg-red-600 rounded-lg font-bold hover:bg-red-500" onclick="document.getElementById('report-modal').style.display='none'">Close & Archive</button>
+        </div>
+    </div>
+
+    <script>
+        const apiKey = ""; 
+
+        // --- Global State and Data Definitions ---
+        let isArmed = false;
+        let isDeployed = false;
+        let flightData = {
+            battery: [100, 99, 97, 95, 93, 92],
+            altitude: [10, 11, 12, 11, 10, 10],
+            speed: [5, 6, 6, 7, 7, 5]
+        };
+        const labels = ['T-5m', 'T-4m', 'T-3m', 'T-2m', 'T-1m', 'Current'];
+        let missionDetails = {}; // Stores data needed for the final report
+
+        // --- Core Gemini API Fetcher with Backoff ---
+
+        async function fetchGeminiResponse(payload, isGrounded = false, isStructured = false) {
+            const modelName = isStructured ? 'gemini-2.5-flash-preview-05-20' : isGrounded ? 'gemini-2.5-flash-preview-05-20' : 'gemini-2.5-flash-preview-05-20';
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
+            
+            const maxRetries = 3;
+            for (let i = 0; i < maxRetries; i++) {
+                try {
+                    const headers = { 'Content-Type': 'application/json' };
+                    
+                    const response = await fetch(apiUrl, {
+                        method: 'POST',
+                        headers: headers,
+                        body: JSON.stringify(payload)
+                    });
+                    
+                    if (!response.ok) {
+                         const errorBody = await response.json();
+                         console.error(`API Error: ${response.status}`, errorBody);
+                         throw new Error(`API returned status ${response.status}`);
+                    }
+
+                    const result = await response.json();
+                    const candidate = result.candidates?.[0];
+
+                    if (candidate && candidate.content?.parts?.[0]?.text) {
+                        return { text: candidate.content.parts[0].text, sources: [] };
+                    } else {
+                        throw new Error("Invalid response structure from Gemini API.");
+                    }
+                } catch (error) {
+                    console.error(`Attempt ${i + 1} failed:`, error.message);
+                    if (i === maxRetries - 1) throw error; 
+                    const delay = Math.pow(2, i) * 1000 + Math.random() * 1000;
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                }
+            }
+        }
+
+        // --- Gemini Feature 1: Target Analysis (Uses Google Search) ---
+
+        async function analyzeTarget() {
+            const outputElement = document.getElementById('analysis-output');
+            const analyzeButton = document.getElementById('analyze-button');
+
+            analyzeButton.disabled = true;
+            outputElement.innerHTML = `<div class="loading-spinner"></div> Running analysis...`;
+            
+            const targetId = document.getElementById('target-id-input').value;
+            const wind = document.getElementById('wind-reading').textContent;
+            const temp = document.getElementById('temp-reading').textContent;
+
+            const systemPrompt = "You are a specialist in wildlife capture and non-lethal intervention protocols. Your response must be extremely concise, using only bullet points. Analyze the request based on the target species, current conditions, and recommend a specific tranquilizer drug and dosage range (if possible) and highlight one key risk factor. Do not add any introductory or concluding sentences.";
+            const userQuery = `Target Species: ${targetId}. Current Wind: ${wind}. Current Temperature: ${temp}. Provide a quick analysis, recommended tranquilizer protocol, and key risk.`;
+
+            const payload = {
+                contents: [{ parts: [{ text: userQuery }] }],
+                tools: [{ "google_search": {} }],
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+            };
+
+            try {
+                const response = await fetchGeminiResponse(payload, true);
+                
+                let formattedText = response.text.replace(/\*/g, '•'); // Replace markdown * with • for monospace look
+                outputElement.innerHTML = `<h4 class="text-sm font-bold text-blue-400 mb-1">ANALYSIS COMPLETE:</h4>${formattedText}`;
+
+            } catch (error) {
+                outputElement.innerHTML = `<span class="text-red-500">ERROR: Analysis failed. Check console for details.</span>`;
+            } finally {
+                analyzeButton.disabled = false;
+            }
+        }
+
+        // --- Gemini Feature 2: Post-Mission Summary (Structured Output) ---
+
+        async function generateMissionSummary() {
+            const modal = document.getElementById('report-modal');
+            const content = document.getElementById('report-content');
+            
+            modal.style.display = 'flex';
+            content.innerHTML = `<div class="loading-spinner"></div> Generating structured mission report...`;
+
+            const systemPrompt = "You are an automated mission report generator for a wildlife protection drone. Based on the provided mission data, generate a structured, professional, and factual report using the requested JSON schema. The tone must be neutral and focused on accountability.";
+            const userQuery = `Mission completed successfully. Target: ${missionDetails.target}. Start Time: ${missionDetails.timeStart}. End Time: ${missionDetails.timeEnd}. Total Flight Time: ${missionDetails.flightTime}. Payload Status: Successful deployment. Peak Altitude: ${missionDetails.peakAltitude}m. Max Speed: ${missionDetails.maxSpeed}m/s. Generate a detailed mission log and success assessment.`;
+            
+            const schema = {
+                type: "OBJECT",
+                properties: {
+                    reportId: { "type": "STRING", "description": "Unique identifier for the report." },
+                    target: { "type": "STRING" },
+                    duration: { "type": "STRING" },
+                    outcome: { "type": "STRING", "description": "A brief summary of the intervention outcome." },
+                    log: {
+                        type: "ARRAY",
+                        items: { "type": "STRING", "description": "Key event logs during the mission." }
+                    },
+                    metrics: {
+                        type: "OBJECT",
+                        properties: {
+                            peakAltitude: { "type": "STRING" },
+                            maxSpeed: { "type": "STRING" },
+                            batteryEnd: { "type": "STRING" }
+                        }
+                    }
+                },
+                required: ["reportId", "target", "duration", "outcome", "log", "metrics"]
+            };
+
+            const payload = {
+                contents: [{ parts: [{ text: userQuery }] }],
+                generationConfig: {
+                    responseMimeType: "application/json",
+                    responseSchema: schema
+                },
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+            };
+
+            try {
+                const response = await fetchGeminiResponse(payload, false, true);
+                const jsonText = response.text.trim().replace(/^```json|```$/g, '');
+                const report = JSON.parse(jsonText);
+                
+                content.innerHTML = `
+                    <p class="text-green-400 font-bold">Report ID: ${report.reportId}</p>
+                    <p class="text-gray-400">Target: ${report.target}</p>
+                    <p class="text-gray-400">Duration: ${report.duration}</p>
+                    <div class="mt-4">
+                        <p class="font-bold text-sm text-white">Outcome:</p>
+                        <p>${report.outcome}</p>
+                    </div>
+                    <div class="mt-4">
+                        <p class="font-bold text-sm text-white">Metrics:</p>
+                        <ul class="list-disc list-inside ml-2 text-gray-400">
+                            <li>Peak Altitude: ${report.metrics.peakAltitude}</li>
+                            <li>Max Speed: ${report.metrics.maxSpeed}</li>
+                            <li>Battery Remaining: ${report.metrics.batteryEnd}</li>
+                        </ul>
+                    </div>
+                    <div class="mt-4">
+                        <p class="font-bold text-sm text-white">Mission Log:</p>
+                        <ul class="list-disc list-inside ml-2 text-gray-400">
+                            ${report.log.map(item => `<li>${item}</li>`).join('')}
+                        </ul>
+                    </div>
+                `;
+
+            } catch (error) {
+                content.innerHTML = `<span class="text-red-500">ERROR: Failed to generate or parse report. Check console for details.</span>`;
+                console.error("Report Generation Error:", error);
+            }
+        }
+
+
+        // --- Chart Initialization (Existing Code) ---
+
+        function createChart(id, label, data, color, type = 'line') {
+            const ctx = document.getElementById(id).getContext('2d');
+            return new Chart(ctx, {
+                type: type,
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: label,
+                        data: data,
+                        borderColor: color,
+                        backgroundColor: `${color}40`, 
+                        borderWidth: 2,
+                        tension: 0.4,
+                        fill: type === 'line'
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: { mode: 'index', intersect: false }
+                    },
+                    scales: {
+                        x: { display: false, ticks: { color: '#9ca3af' } },
+                        y: { 
+                            ticks: { color: '#9ca3af' },
+                            grid: { color: '#374151' }
+                        }
+                    }
+                }
+            });
+        }
+
+        const batteryChart = createChart('batteryChart', 'Battery (%)', flightData.battery, '#34d399', 'bar'); // Green
+        const altitudeChart = createChart('altitudeChart', 'Altitude (m)', flightData.altitude, '#60a5fa'); // Blue
+        const speedChart = createChart('speedChart', 'Speed (m/s)', flightData.speed, '#f59e0b'); // Amber
+
+        // --- Interaction Logic (Updated for LLM Integration) ---
+
+        function updateTime() {
+            const now = new Date();
+            document.getElementById('system-time').textContent = now.toLocaleTimeString('en-US', { hour12: false }) + ' UTC';
+        }
+
+        function updateFlightStats() {
+            // Simulate data update
+            flightData.battery.shift();
+            const newBattery = Math.max(0, flightData.battery[flightData.battery.length - 1] - (Math.random() * 0.5));
+            flightData.battery.push(newBattery);
+            
+            flightData.altitude.shift();
+            flightData.altitude.push(10 + Math.sin(Date.now() / 10000) * 3 + Math.random() * 0.5);
+
+            flightData.speed.shift();
+            flightData.speed.push(5 + Math.cos(Date.now() / 8000) * 2 + Math.random() * 1);
+
+            // Update mission details for report
+            missionDetails.peakAltitude = Math.max(missionDetails.peakAltitude || 0, Math.max(...flightData.altitude)).toFixed(1);
+            missionDetails.maxSpeed = Math.max(missionDetails.maxSpeed || 0, Math.max(...flightData.speed)).toFixed(1);
+
+            // Update charts
+            batteryChart.data.datasets[0].data = flightData.battery;
+            altitudeChart.data.datasets[0].data = flightData.altitude;
+            speedChart.data.datasets[0].data = flightData.speed;
+            
+            batteryChart.update();
+            altitudeChart.update();
+            speedChart.update();
+
+            // Update header battery display
+            const currentBattery = Math.round(newBattery);
+            const batteryElement = document.getElementById('battery-status');
+            batteryElement.textContent = `BATTERY: ${currentBattery}%`;
+            batteryElement.className = currentBattery < 20 ? 'text-red-500' : 'text-green-400';
+        }
+
+        function toggleArming() {
+            const statusDisplay = document.getElementById('payload-status-display');
+            const armButton = document.getElementById('arm-button');
+            const roundsIndicator = document.getElementById('rounds-indicator');
+            
+            isArmed = !isArmed;
+
+            if (isArmed) {
+                statusDisplay.textContent = "ARMED - READY TO FIRE";
+                statusDisplay.className = "p-3 text-center rounded-lg bg-red-600/90 text-white mb-3 text-lg font-mono shadow-lg shadow-red-500/30";
+                armButton.textContent = "DISARM PAYLOAD";
+                armButton.className = "w-full p-2 bg-green-700 text-white font-bold rounded-lg hover:bg-green-600 transition duration-200";
+                roundsIndicator.style.backgroundColor = '#ef4444'; // Red for ready/armed
+                
+                if(!isDeployed) {
+                     // Start mission timer
+                    missionDetails.timeStart = new Date().toLocaleTimeString('en-US');
+                    missionDetails.timeElapsedMs = Date.now();
+                }
+
+            } else {
+                statusDisplay.textContent = "DISARMED - INERT";
+                statusDisplay.className = "p-3 text-center rounded-lg bg-gray-700 text-gray-300 mb-3 text-lg font-mono";
+                armButton.textContent = "ARM PAYLOAD";
+                armButton.className = "w-full p-2 bg-green-700 text-white font-bold rounded-lg hover:bg-green-600 transition duration-200";
+                roundsIndicator.style.backgroundColor = '#34d399'; // Green for safe/inert
+            }
+        }
+        
+        function deployPayload() {
+            if (isArmed) {
+                const statusDisplay = document.getElementById('payload-status-display');
+                statusDisplay.textContent = "DEPLOYED! SUCCESS";
+                statusDisplay.className = "p-3 text-center rounded-lg bg-blue-600 text-white mb-3 text-lg font-mono shadow-lg shadow-blue-500/30";
+                
+                document.getElementById('rounds-indicator').style.width = '0%';
+                
+                // End mission details
+                missionDetails.timeEnd = new Date().toLocaleTimeString('en-US');
+                const flightTimeMs = Date.now() - missionDetails.timeElapsedMs;
+                missionDetails.flightTime = (flightTimeMs / 60000).toFixed(1) + ' mins';
+                missionDetails.target = document.getElementById('target-id-input').value;
+                missionDetails.batteryEnd = `${Math.round(flightData.battery[flightData.battery.length - 1])}%`;
+
+                isArmed = false;
+                isDeployed = true;
+                
+                document.getElementById('arm-button').textContent = "RELOAD REQUIRED";
+                document.getElementById('arm-button').className = "w-full p-2 bg-gray-500 text-gray-300 font-bold rounded-lg cursor-not-allowed";
+                
+                document.getElementById('report-button').disabled = false;
+                document.getElementById('report-button').classList.remove('disabled:opacity-50');
+
+            } else {
+                const tempDisplay = document.getElementById('payload-status-display');
+                tempDisplay.textContent = "WARNING: PAYLOAD IS DISARMED! ARM FIRST.";
+                setTimeout(() => {
+                     if (!isArmed) {
+                        tempDisplay.textContent = "DISARMED - INERT";
+                        tempDisplay.className = "p-3 text-center rounded-lg bg-gray-700 text-gray-300 mb-3 text-lg font-mono";
+                     }
+                }, 2000);
+            }
+        }
+
+        function setWaypoint() {
+            const tempDisplay = document.getElementById('payload-status-display');
+            tempDisplay.textContent = "Waypoint Set: New path uploaded.";
+            setTimeout(() => {
+                tempDisplay.textContent = isArmed ? "ARMED - READY TO FIRE" : "DISARMED - INERT";
+                tempDisplay.className = isArmed ? "p-3 text-center rounded-lg bg-red-600/90 text-white mb-3 text-lg font-mono shadow-lg shadow-red-500/30" : "p-3 text-center rounded-lg bg-gray-700 text-gray-300 mb-3 text-lg font-mono";
+            }, 1500);
+        }
+
+        function rtl() {
+            const tempDisplay = document.getElementById('payload-status-display');
+            tempDisplay.textContent = "RTH Sequence Initiated.";
+            setTimeout(() => {
+                tempDisplay.textContent = isArmed ? "ARMED - READY TO FIRE" : "DISARMED - INERT";
+                tempDisplay.className = isArmed ? "p-3 text-center rounded-lg bg-red-600/90 text-white mb-3 text-lg font-mono shadow-lg shadow-red-500/30" : "p-3 text-center rounded-lg bg-gray-700 text-gray-300 mb-3 text-lg font-mono";
+            }, 1500);
+        }
+
+
+        // --- App Initialization ---
+        window.onload = function() {
+            // Initial data updates
+            updateTime();
+            updateFlightStats(); 
+            // Set up recurring updates
+            setInterval(updateTime, 1000);
+            setInterval(updateFlightStats, 5000);
+
+            // Initial state setup
+            document.getElementById('report-button').disabled = true;
+            document.getElementById('payload-status-display').className = "p-3 text-center rounded-lg bg-gray-700 text-gray-300 mb-3 text-lg font-mono";
+            document.getElementById('rounds-indicator').style.backgroundColor = '#34d399';
+            
+            missionDetails.peakAltitude = 0;
+            missionDetails.maxSpeed = 0;
+        };
+    </script>
+</body>
+</html>
